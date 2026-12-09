@@ -268,7 +268,7 @@ fun DashboardScreen(
                                 .background(MaterialTheme.colorScheme.surface)
                         ) {
                             Text(
-                                text = "MENU KILAT (V5.4)",
+                                text = "MENU KILAT",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 1.sp),
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)

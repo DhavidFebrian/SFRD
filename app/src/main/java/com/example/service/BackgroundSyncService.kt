@@ -33,6 +33,7 @@ class BackgroundSyncService : Service() {
     private lateinit var db: AppDatabase
     private lateinit var preferenceManager: PreferenceManager
     private lateinit var apiService: SheetsApiService
+    private lateinit var moshi: Moshi
 
     override fun onCreate() {
         super.onCreate()
@@ -40,17 +41,17 @@ class BackgroundSyncService : Service() {
         db = AppDatabase.getDatabase(this)
         preferenceManager = PreferenceManager(this)
         
-        // Setup API service
+        // Setup API service (Level.NONE to avoid huge JSON body dumps every background poll)
         val logging = HttpLoggingInterceptor().apply {
-            level = HttpLoggingInterceptor.Level.BODY
+            level = HttpLoggingInterceptor.Level.NONE
         }
         val okHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
             .addInterceptor(logging)
             .build()
 
-        val moshi = Moshi.Builder()
+        moshi = Moshi.Builder()
             .addLast(KotlinJsonAdapterFactory())
             .build()
 
@@ -77,21 +78,20 @@ class BackgroundSyncService : Service() {
 
     private fun startSyncLoop() {
         serviceScope.launch {
+            val combinedAdapter = moshi.adapter(com.example.network.CombinedSheetResponse::class.java)
+            val legacyListType = com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.network.SheetSchedule::class.java)
+            val legacyListAdapter = moshi.adapter<List<com.example.network.SheetSchedule>>(legacyListType)
+
             while (isActive) {
                 try {
                     val url = preferenceManager.appsScriptUrl
                     if (url.isNotBlank()) {
-                        Log.d("BackgroundSyncService", "Running silent background sync...")
-                        
-                        // 1. Sync schedules for all months
+                        // 1. Sync schedules for active month + Foto Ulang (avoids hammering 8 sheets every cycle)
                         try {
-                            val months = listOf("Juni 2026", "Juli 2026", "Agustus 2026", "September 2026", "Oktober 2026", "November 2026", "Desember 2026", "Foto Ulang")
+                            val activeMonth = preferenceManager.selectedMonth.ifBlank { "Juni 2026" }
+                            val months = listOf(activeMonth, "Foto Ulang").distinct()
                             val parsedSchedules = mutableListOf<com.example.data.Schedule>()
-                            val parsedEditFotoTasks = mutableListOf<com.example.data.EditFotoTask>()
                             val successfullyFetchedSheets = mutableSetOf<String>()
-                            val moshiObj = Moshi.Builder()
-                                .addLast(KotlinJsonAdapterFactory())
-                                .build()
  
                             for (monthName in months) {
                                 try {
@@ -102,20 +102,14 @@ class BackgroundSyncService : Service() {
                                     val jsonString = responseBody.string().trim()
  
                                     if (jsonString.startsWith("{")) {
-                                        val adapter = moshiObj.adapter(com.example.network.CombinedSheetResponse::class.java)
-                                        val response = adapter.fromJson(jsonString)
+                                        val response = combinedAdapter.fromJson(jsonString)
                                         if (response != null) {
                                             response.schedules.forEach {
                                                 parsedSchedules.add(mapSheetScheduleToSchedule(it, monthName))
                                             }
-                                            response.editFotoTasks.forEach {
-                                                parsedEditFotoTasks.add(mapSheetEditFotoToEntity(it, monthName))
-                                            }
                                         }
                                     } else if (jsonString.startsWith("[")) {
-                                        val type = com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.network.SheetSchedule::class.java)
-                                        val adapter = moshiObj.adapter<List<com.example.network.SheetSchedule>>(type)
-                                        val list = adapter.fromJson(jsonString)
+                                        val list = legacyListAdapter.fromJson(jsonString)
                                         list?.forEach {
                                             parsedSchedules.add(mapSheetScheduleToSchedule(it, monthName))
                                         }
@@ -129,21 +123,23 @@ class BackgroundSyncService : Service() {
                             if (parsedSchedules.isNotEmpty()) {
                                 val actualSchedules = parsedSchedules.filter { it.lokasi.isNotBlank() && it.lokasi != "CHAT_MESSAGE" }
                                 if (actualSchedules.isNotEmpty()) {
-                                    val unsyncedSchedules = db.scheduleDao().getSchedulesList().filter { !it.synced }
-                                    db.scheduleDao().updateSchedulesTransaction(
-                                        newSchedules = actualSchedules,
-                                        unsyncedSchedules = unsyncedSchedules,
-                                        fetchedSheetNames = successfullyFetchedSheets
-                                    )
-                                    
-                                    val finalSchedules = db.scheduleDao().getSchedulesList()
-                                    com.example.receiver.AlarmReceiver.syncAllAlarms(applicationContext, finalSchedules)
+                                    val currentSchedules = db.scheduleDao().getSchedulesList()
+                                    val unsyncedSchedules = currentSchedules.filter { !it.synced }
+                                    val existingForSheets = currentSchedules
+                                        .filter { it.synced && successfullyFetchedSheets.contains(it.sheetName) }
+                                        .map { it.copy(id = 0) }
+                                    val incomingNormalized = actualSchedules.map { it.copy(id = 0) }
+                                    if (existingForSheets != incomingNormalized) {
+                                        db.scheduleDao().updateSchedulesTransaction(
+                                            newSchedules = actualSchedules,
+                                            unsyncedSchedules = unsyncedSchedules,
+                                            fetchedSheetNames = successfullyFetchedSheets
+                                        )
+                                        val finalSchedules = db.scheduleDao().getSchedulesList()
+                                        com.example.receiver.AlarmReceiver.syncAllAlarms(applicationContext, finalSchedules)
+                                    }
                                 }
-                             }
-                             if (parsedEditFotoTasks.isNotEmpty()) {
-                                 val unsyncedTasks = db.editFotoTaskDao().getEditFotoTasksList().filter { !it.synced }
-                                 db.editFotoTaskDao().updateEditFotoTasksTransaction(parsedEditFotoTasks, unsyncedTasks)
-                             }
+                            }
                         } catch (e: Exception) {
                             Log.e("BackgroundSyncService", "Schedule sync failed", e)
                         }
@@ -156,16 +152,11 @@ class BackgroundSyncService : Service() {
                             val responseBody = apiService.getSchedules(chatUrl)
                             val jsonString = responseBody.string().trim()
                             
-                            val moshiObj = Moshi.Builder()
-                                .addLast(KotlinJsonAdapterFactory())
-                                .build()
-                            
                             val chatList = mutableListOf<ChatMessage>()
                             var isFallback = false
                             
                             if (jsonString.startsWith("{")) {
-                                val adapter = moshiObj.adapter(com.example.network.CombinedSheetResponse::class.java)
-                                val response = adapter.fromJson(jsonString)
+                                val response = combinedAdapter.fromJson(jsonString)
                                 if (response != null) {
                                     val schedules = response.schedules
                                     if (schedules.any { it.lokasi.isNotBlank() && it.lokasi != "CHAT_MESSAGE" }) {
@@ -177,9 +168,7 @@ class BackgroundSyncService : Service() {
                                     }
                                 }
                             } else if (jsonString.startsWith("[")) {
-                                val type = com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.network.SheetSchedule::class.java)
-                                val adapter = moshiObj.adapter<List<com.example.network.SheetSchedule>>(type)
-                                val list = adapter.fromJson(jsonString)
+                                val list = legacyListAdapter.fromJson(jsonString)
                                 if (list != null) {
                                     if (list.any { it.lokasi.isNotBlank() && it.lokasi != "CHAT_MESSAGE" }) {
                                         isFallback = true
@@ -199,7 +188,11 @@ class BackgroundSyncService : Service() {
                                 val existingKeys = existingMessages.map { "${it.senderName.trim()}_${it.message.trim()}_${it.timestamp}" }.toSet()
                                 
                                 val unsynced = existingMessages.filter { !it.synced }
-                                db.chatMessageDao().updateChatMessagesTransaction(chatList, unsynced)
+                                val existingSynced = existingMessages.filter { it.synced }.map { it.copy(id = 0) }
+                                val incomingSynced = chatList.map { it.copy(id = 0) }
+                                if (existingSynced != incomingSynced) {
+                                    db.chatMessageDao().updateChatMessagesTransaction(chatList, unsynced)
+                                }
                                 
                                 val lastSeen = preferenceManager.lastSeenChatTimestamp
                                 val newMessages = chatList.filter { msg ->
@@ -225,7 +218,7 @@ class BackgroundSyncService : Service() {
                 } catch (e: Exception) {
                     Log.e("BackgroundSyncService", "Error in sync loop", e)
                 }
-                delay(10000)
+                delay(30000)
             }
         }
     }

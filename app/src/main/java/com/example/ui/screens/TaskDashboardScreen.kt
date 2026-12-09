@@ -868,12 +868,14 @@ fun TaskDashboardScreen(
                                                 subtitle = emptySub
                                             )
                                         } else {
-                                            val unpublishedGroups = if (page == 0) {
-                                                listToUse.groupBy { task ->
-                                                    com.example.data.normalizeDate(task.jadwalPosting)
-                                                        .ifBlank { task.jadwalPosting.trim() }
-                                                }
-                                            } else emptyMap()
+                                            val unpublishedGroups = remember(listToUse, page) {
+                                                if (page == 0) {
+                                                    listToUse.groupBy { task ->
+                                                        com.example.data.normalizeDate(task.jadwalPosting)
+                                                            .ifBlank { task.jadwalPosting.trim() }
+                                                    }
+                                                } else emptyMap()
+                                            }
                                             LazyVerticalGrid(
                                                 columns = GridCells.Fixed(2),
                                                 state = if (page == 0) gridState0 else gridState1,
@@ -1771,10 +1773,10 @@ fun TaskUploadIgCard(
     val specs = remember(desc) {
         if (desc.isBlank()) null else {
             val descLower = desc.lowercase()
-            val lt = Regex("(?i)\\b(?:lt)[:\\s\\.]*(\\d+)").find(descLower)?.groupValues?.get(1)
-            val lb = Regex("(?i)\\b(?:lb)[:\\s\\.]*(\\d+)").find(descLower)?.groupValues?.get(1)
-            val kt = Regex("(?i)\\b(?:kt|kamar\\s*tidur)[:\\s\\.]*(\\d+(?:\\s*\\+\\s*\\d+)?)").find(descLower)?.groupValues?.get(1)
-            val km = Regex("(?i)\\b(?:km|kamar\\s*mandi)[:\\s\\.]*(\\d+(?:\\s*\\+\\s*\\d+)?)").find(descLower)?.groupValues?.get(1)
+            val lt = TASK_CARD_LT_REGEX.find(descLower)?.groupValues?.get(1)
+            val lb = TASK_CARD_LB_REGEX.find(descLower)?.groupValues?.get(1)
+            val kt = TASK_CARD_KT_REGEX.find(descLower)?.groupValues?.get(1)
+            val km = TASK_CARD_KM_REGEX.find(descLower)?.groupValues?.get(1)
             if (lt != null || lb != null) {
                 mapOf("lt" to (lt ?: "-"), "lb" to (lb ?: "-"), "kt" to (kt ?: "-"), "km" to (km ?: "-"))
             } else null
@@ -1787,8 +1789,7 @@ fun TaskUploadIgCard(
         if (rawPrice.isNotBlank() && !rawPrice.contains("Hubungi", ignoreCase = true)) {
             rawPrice
         } else {
-            val priceRegex = Regex("(?i)(?:harga|rp|idr)[:\\s-]*([\\d\\.,]+(?:\\s*(?:milyar|miliar|juta|m|jt|b|t))?)")
-            val match = priceRegex.find(desc.lowercase())
+            val match = TASK_CARD_PRICE_REGEX.find(desc.lowercase())
             if (match != null) {
                 val pVal = match.groupValues[1].uppercase().trim()
                 if (pVal.endsWith("M") || pVal.contains("MILYAR") || pVal.contains("MILIAR")) {
@@ -2333,19 +2334,26 @@ private fun getDisplayLocation(
     return toSentenceCase(rawLoc)
 }
 
+private val HTML_TAG_REGEX = "<[^>]*>".toRegex()
+private val TASK_CARD_LT_REGEX = Regex("(?i)\\b(?:lt)[:\\s\\.]*(\\d+)")
+private val TASK_CARD_LB_REGEX = Regex("(?i)\\b(?:lb)[:\\s\\.]*(\\d+)")
+private val TASK_CARD_KT_REGEX = Regex("(?i)\\b(?:kt|kamar\\s*tidur)[:\\s\\.]*(\\d+(?:\\s*\\+\\s*\\d+)?)")
+private val TASK_CARD_KM_REGEX = Regex("(?i)\\b(?:km|kamar\\s*mandi)[:\\s\\.]*(\\d+(?:\\s*\\+\\s*\\d+)?)")
+private val TASK_CARD_PRICE_REGEX = Regex("(?i)(?:harga|rp|idr)[:\\s-]*([\\d\\.,]+(?:\\s*(?:milyar|miliar|juta|m|jt|b|t))?)")
+
 private fun getScrapedOrFallbackLocation(
     cleanId: String,
     taskJudul: String,
     listingTitleMap: Map<String, String>,
     listingDescMap: Map<String, String>
 ): String {
-    val desc = (listingDescMap[cleanId] ?: "").replace("<[^>]*>".toRegex(), "")
-    val descLower = desc.lowercase()
+    val descLower = (listingDescMap[cleanId] ?: "").replace(HTML_TAG_REGEX, "").lowercase()
     val title = taskJudul
-    val scrapedTitle = (listingTitleMap[cleanId] ?: "")
+    val titleLower = title.lowercase()
+    val scrapedTitleLower = (listingTitleMap[cleanId] ?: "").lowercase()
     
     for (loc in SORTED_LOCATIONS) {
-        if (descLower.contains(loc) || title.lowercase().contains(loc) || scrapedTitle.lowercase().contains(loc)) {
+        if (descLower.contains(loc) || titleLower.contains(loc) || scrapedTitleLower.contains(loc)) {
             return loc
         }
     }

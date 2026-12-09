@@ -490,7 +490,7 @@ class MainActivity : ComponentActivity() {
                             
                             Spacer(Modifier.weight(1f))
                             Text(
-                                "Versi V8.9.9",
+                                "Versi V${com.example.BuildConfig.VERSION_NAME}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.outline,
                                 modifier = Modifier.padding(horizontal = 28.dp, vertical = 16.dp)

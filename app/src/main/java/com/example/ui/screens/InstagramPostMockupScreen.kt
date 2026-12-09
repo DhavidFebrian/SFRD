@@ -180,6 +180,7 @@ fun InstagramPostFeedContent(
     var showRwcDownloadDialog by remember { mutableStateOf(false) }
     var showListingNotEditedDialog by remember { mutableStateOf(false) }
     var showWaBlastDialog by remember { mutableStateOf(false) }
+    var showChangeLogDialog by remember { mutableStateOf(false) }
     var downloadedUris by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
 
     // Build the dynamic default Instagram caption/description text
@@ -189,12 +190,29 @@ fun InstagramPostFeedContent(
 
     var editedCaption by remember { mutableStateOf(defaultCaptionText) }
     val captionText = editedCaption
+    var lastSavedCaptionSnapshot by remember(cleanId) { mutableStateOf(defaultCaptionText) }
+    var changeLogs by remember(cleanId) {
+        mutableStateOf(com.example.util.ListingChangeLogStore.getLogs(context, cleanId))
+    }
+
+    // Track website listing description changes automatically
+    LaunchedEffect(cleanId, scrapedTitle, rawDesc) {
+        if (cleanId.isNotBlank() && (scrapedTitle.isNotBlank() || rawDesc.isNotBlank())) {
+            changeLogs = com.example.util.ListingChangeLogStore.recordWebsiteSnapshotIfChanged(
+                context = context,
+                listingId = cleanId,
+                scrapedTitle = scrapedTitle,
+                rawDesc = rawDesc
+            )
+        }
+    }
 
     // Sync saved caption from database if exists
     LaunchedEffect(cleanId, savedCaptionsMap) {
         val saved = savedCaptionsMap[cleanId]
         if (!saved.isNullOrBlank()) {
             editedCaption = saved
+            lastSavedCaptionSnapshot = saved
             isSaved = true
         }
     }
@@ -598,6 +616,14 @@ fun InstagramPostFeedContent(
                                                     isSavingCaption = false
                                                     if (success) {
                                                         isSaved = true
+                                                        changeLogs = com.example.util.ListingChangeLogStore.recordCaptionChange(
+                                                            context = context,
+                                                            listingId = cleanId,
+                                                            source = "Simpan Caption",
+                                                            previousCaption = lastSavedCaptionSnapshot,
+                                                            newCaption = editedCaption
+                                                        )
+                                                        lastSavedCaptionSnapshot = editedCaption
                                                         Toast.makeText(context, "✓ $msg", Toast.LENGTH_SHORT).show()
                                                     } else {
                                                         Toast.makeText(context, "✗ $msg", Toast.LENGTH_LONG).show()
@@ -680,7 +706,18 @@ fun InstagramPostFeedContent(
                                         // Reset button
                                         if (editedCaption != defaultCaptionText) {
                                             TextButton(
-                                                onClick = { editedCaption = defaultCaptionText },
+                                                onClick = {
+                                                    val previous = editedCaption
+                                                    editedCaption = defaultCaptionText
+                                                    changeLogs = com.example.util.ListingChangeLogStore.recordCaptionChange(
+                                                        context = context,
+                                                        listingId = cleanId,
+                                                        source = "Reset Caption",
+                                                        previousCaption = previous,
+                                                        newCaption = defaultCaptionText
+                                                    )
+                                                    lastSavedCaptionSnapshot = defaultCaptionText
+                                                },
                                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                                             ) {
                                                 Text(
@@ -737,6 +774,90 @@ fun InstagramPostFeedContent(
                                             fontSize = 13.sp
                                         )
                                     }
+                                )
+                            }
+
+                            // ── Real Description (Asli dari Website, tanpa format ulang) ──────────
+                            val realDescriptionText = remember(scrapedTitle, rawDesc) {
+                                val rawBody = rawDesc
+                                    .replace("(?i)<br\\s*/?>".toRegex(), "\n")
+                                    .replace("(?i)</p>".toRegex(), "\n")
+                                    .replace("<[^>]*>".toRegex(), "")
+                                    .trim()
+                                val cleanWebTitle = scrapedTitle.replace("<[^>]*>".toRegex(), "").trim()
+                                buildString {
+                                    if (cleanWebTitle.isNotBlank()) {
+                                        append(cleanWebTitle)
+                                        if (rawBody.isNotBlank()) append("\n\n")
+                                    }
+                                    append(rawBody)
+                                }.ifBlank { "Deskripsi asli dari website belum tersedia." }
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 14.dp, bottom = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Description,
+                                            contentDescription = null,
+                                            tint = Color(0xFF58A6FF),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "Real Description (Asli dari Website):",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = Color(0xFF58A6FF),
+                                            letterSpacing = 0.5.sp
+                                        )
+                                    }
+
+                                    IconButton(
+                                        onClick = {
+                                            clipboardManager.setText(AnnotatedString(realDescriptionText))
+                                            Toast.makeText(context, "Real Description berhasil disalin!", Toast.LENGTH_SHORT).show()
+                                        },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ContentCopy,
+                                            contentDescription = "Salin Real Description",
+                                            tint = Color.White.copy(alpha = 0.8f),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = realDescriptionText,
+                                    onValueChange = {},
+                                    readOnly = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                        color = Color(0xFFC9D1D9),
+                                        fontSize = 12.sp,
+                                        lineHeight = 17.sp
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = Color(0xFF0D1117),
+                                        unfocusedContainerColor = Color(0xFF0D1117),
+                                        focusedBorderColor = Color(0xFF58A6FF).copy(alpha = 0.7f),
+                                        unfocusedBorderColor = Color(0xFF30363D),
+                                        focusedTextColor = Color(0xFFC9D1D9),
+                                        unfocusedTextColor = Color(0xFFC9D1D9)
+                                    )
                                 )
                             }
 
@@ -1151,7 +1272,55 @@ fun InstagramPostFeedContent(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(20.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Listing Change Log button (between Informasi Task & Konten and Action buttons)
+                    OutlinedButton(
+                        onClick = {
+                            changeLogs = com.example.util.ListingChangeLogStore.getLogs(context, cleanId)
+                            showChangeLogDialog = true
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, Color(0xFFFFDF00).copy(alpha = 0.45f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = Color(0xFF161B22),
+                            contentColor = Color(0xFFFFDF00)
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.History,
+                            contentDescription = null,
+                            tint = Color(0xFFFFDF00),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Listing Change Log",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color(0xFFFFDF00)
+                        )
+                        if (changeLogs.isNotEmpty()) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .background(Color(0xFFFFDF00).copy(alpha = 0.2f), RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "${changeLogs.size}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color(0xFFFFDF00),
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     // Action buttons row (Copy text, Download Foto, Detail Listing)
                     Row(
@@ -1407,6 +1576,135 @@ fun InstagramPostFeedContent(
             onDismiss = { showWaBlastDialog = false }
         )
     }
+
+    if (showChangeLogDialog) {
+        AlertDialog(
+            onDismissRequest = { showChangeLogDialog = false },
+            containerColor = Color(0xFF161B22),
+            titleContentColor = Color.White,
+            textContentColor = Color(0xFFC9D1D9),
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.History,
+                        contentDescription = null,
+                        tint = Color(0xFFFFDF00),
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Listing Change Log #${cleanId.ifBlank { "-" }}",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White
+                        )
+                        Text(
+                            text = "${changeLogs.size} riwayat perubahan deskripsi",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF8B949E)
+                        )
+                    }
+                }
+            },
+            text = {
+                if (changeLogs.isEmpty()) {
+                    Text(
+                        text = "Belum ada riwayat perubahan deskripsi yang tercatat untuk listing ini.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF8B949E)
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        changeLogs.forEach { entry ->
+                            val badgeColor = when (entry.source) {
+                                "Website Listing" -> Color(0xFF58A6FF)
+                                "Simpan Caption" -> Color(0xFF3FB950)
+                                else -> Color(0xFFFFDF00)
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFF0D1117), RoundedCornerShape(10.dp))
+                                    .border(1.dp, Color(0xFF30363D), RoundedCornerShape(10.dp))
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .background(badgeColor.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
+                                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = entry.source,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = badgeColor,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                }
+
+                                Text(
+                                    text = entry.formattedDateTime(),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color(0xFFFFDF00),
+                                    fontSize = 11.sp
+                                )
+
+                                Text(
+                                    text = entry.summary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White,
+                                    fontSize = 12.sp
+                                )
+
+                                if (entry.removedLines.isNotEmpty()) {
+                                    entry.removedLines.take(6).forEach { removed ->
+                                        Text(
+                                            text = "- $removed",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFFFF7B72),
+                                            fontSize = 11.sp,
+                                            lineHeight = 15.sp
+                                        )
+                                    }
+                                }
+
+                                if (entry.addedLines.isNotEmpty()) {
+                                    entry.addedLines.take(6).forEach { added ->
+                                        Text(
+                                            text = "+ $added",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFF56D364),
+                                            fontSize = 11.sp,
+                                            lineHeight = 15.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showChangeLogDialog = false }) {
+                    Text("Tutup", color = Color(0xFFFFDF00), fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
 }
 
 // Parser helper function to extract specs from Ray White description dynamically
@@ -1578,13 +1876,6 @@ private fun selectPropertyTitle(
     editNotes: String = "",
     namaMe: String = ""
 ): String {
-    // 0. PRIORITY 0: Explicit title from notes (column Q / editNotes) or task title if extracted from notes
-    val notesTitle = com.example.ui.extractJudulFromNotes(editNotes) 
-        ?: com.example.ui.extractJudulFromNotes(judulTask)
-    if (!notesTitle.isNullOrBlank()) {
-        return notesTitle.trim()
-    }
-
     val cleanJudulTask = judulTask.replace("<[^>]*>".toRegex(), "").trim()
     val cleanScraped = scrapedTitle.replace("<[^>]*>".toRegex(), "").trim()
 
@@ -1600,46 +1891,55 @@ private fun selectPropertyTitle(
     }
 
     // SPECIAL EXCEPTION FOR MARKETING "ILHAM":
-    // Ilham selalu membuat judul khusus lagi di bagian Deskripsi Lengkap-nya di web.
-    // Khusus untuk Ilham, ambil judul yang ada di bagian Deskripsi Lengkap di webnya.
-    if (namaMe.contains("ilham", ignoreCase = true) && cleanDesc.isNotBlank()) {
+    // Ilham selalu membuat judul khusus (bisa multi-baris) di bagian atas Deskripsi Lengkap di web.
+    // Prioritaskan judul dari Deskripsi Lengkap di atas judul spreadsheet/notes agar selalu akurat.
+    val isIlham = namaMe.contains("ilham", ignoreCase = true) ||
+        Regex("\\bilham\\b", RegexOption.IGNORE_CASE).containsMatchIn(cleanDesc)
+    if (isIlham && cleanDesc.isNotBlank()) {
         val dlIdx = cleanDesc.indexOf("Deskripsi Lengkap:", ignoreCase = true)
         val dlAltIdx = if (dlIdx == -1) cleanDesc.indexOf("Deskripsi Lengkap", ignoreCase = true) else dlIdx
         if (dlAltIdx != -1) {
             val headerLen = if (dlIdx != -1) "Deskripsi Lengkap:".length else "Deskripsi Lengkap".length
             val dlBody = cleanDesc.substring(dlAltIdx + headerLen)
             val lines = dlBody.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+            val headlineLines = mutableListOf<String>()
             for (line in lines) {
                 val lower = line.lowercase()
-                val isSpecKey = lower.startsWith("luas tanah") || lower.startsWith("lt") ||
-                        lower.startsWith("luas bangunan") || lower.startsWith("lb") ||
-                        lower.startsWith("kamar tidur") || lower.startsWith("kt") ||
-                        lower.startsWith("kamar mandi") || lower.startsWith("km") ||
+                val isSpecKey = lower.startsWith("luas tanah") || Regex("^lt\\b").containsMatchIn(lower) ||
+                        Regex("^luas\\s*[:\\d]").containsMatchIn(lower) ||
+                        lower.startsWith("luas bangunan") || Regex("^lb\\b").containsMatchIn(lower) ||
+                        lower.startsWith("kamar tidur") || Regex("^kt\\b").containsMatchIn(lower) ||
+                        lower.startsWith("kamar mandi") || Regex("^km\\b").containsMatchIn(lower) ||
                         lower.startsWith("sertifikat") || lower.startsWith("shm") ||
                         lower.startsWith("garasi") || lower.startsWith("carport") ||
                         lower.startsWith("dimensi") || lower.startsWith("menghadap") ||
+                        Regex("^hadap\\b").containsMatchIn(lower) ||
                         lower.startsWith("harga") || lower.startsWith("listing id") ||
                         lower.startsWith("dengan spek") || lower.startsWith("dengan spesifikasi") ||
                         lower.contains("ray white") || lower.contains("hubungi kami") || lower.contains("contact us")
 
-                if (!isSpecKey && isValidTitle(line) && line.length >= 3) {
-                    return line
+                if (isSpecKey) {
+                    if (headlineLines.isNotEmpty()) break
+                    continue
                 }
+                if (isValidTitle(line) && line.length >= 3) {
+                    headlineLines.add(line)
+                    if (headlineLines.size >= 4) break
+                }
+            }
+            if (headlineLines.isNotEmpty()) {
+                return headlineLines.joinToString("\n")
             }
         }
     }
 
-    // 1. PRIORITY 1: Scraped web title (automatis ambil dari website jika tidak ada notes judul)
+    // 1. PRIORITY 1: Scraped web title (judul asli listing dari website — bukan judul spreadsheet!)
+    // Judul spreadsheet hanya digunakan untuk cover template & auto-fill kolom Judul saat download.
     if (isValidTitle(cleanScraped)) {
         return cleanScraped
     }
 
-    // 2. PRIORITY 2: Task title if explicit and valid
-    if (isValidTitle(cleanJudulTask) && !cleanJudulTask.startsWith("Properti #")) {
-        return cleanJudulTask
-    }
-
-    // 3. PRIORITY 3: Prefer rich title line inside Deskripsi Lengkap
+    // 2. PRIORITY 2: Prefer rich title line inside Deskripsi Lengkap
     if (cleanDesc.isNotBlank()) {
         val lines = cleanDesc.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
         for (line in lines) {
@@ -1662,7 +1962,15 @@ private fun selectPropertyTitle(
         }
     }
 
-    // 4. PRIORITY 4: Task title fallback
+    // 3. PRIORITY 3: Fallback to notes / task title only if website has no title
+    val notesTitle = com.example.ui.extractJudulFromNotes(editNotes)
+        ?: com.example.ui.extractJudulFromNotes(judulTask)
+    if (!notesTitle.isNullOrBlank()) {
+        return notesTitle.trim()
+    }
+    if (isValidTitle(cleanJudulTask) && !cleanJudulTask.startsWith("Properti #")) {
+        return cleanJudulTask
+    }
     if (isValidTitle(cleanJudulTask)) {
         return cleanJudulTask
     }
@@ -1687,8 +1995,8 @@ private fun formatBulletPoint(line: String): String {
     
     val lower = cleanedLine.lowercase()
     
-    // Check dimension pattern first (e.g. "Luas tanah 15x21" or "15 x 21" or "15x21 m")
-    val dimRegex = Regex("(?i)(?:luas\\s*tanah\\s*|dimensi\\s*)?(\\d+)\\s*[x×\\*]\\s*(\\d+)")
+    // Check dimension pattern first (e.g. "Luas tanah 15x21", "Dimensi 8,3 x 14,3", "15 x 21 m")
+    val dimRegex = Regex("(?i)(?:luas\\s*tanah\\s*|dimensi\\s*)?(\\d+(?:[.,]\\d+)?)\\s*[x×\\*]\\s*(\\d+(?:[.,]\\d+)?)")
     val dimMatch = dimRegex.find(cleanedLine)
     if (dimMatch != null && (lower.contains("x") || lower.contains("×") || lower.contains("*") || lower.contains("dimensi"))) {
         val w = dimMatch.groupValues[1]
@@ -1697,8 +2005,8 @@ private fun formatBulletPoint(line: String): String {
     }
 
     // Check for combined LT/LB line (e.g. LT/LB 936/600)
-    val combinedLtLbRegex = Regex("(?i)\\b(?:lt\\s*/\\s*lb|luas\\s*tanah\\s*/\\s*luas\\s*bangunan|lt\\s*-\\s*lb)\\s*[:\\s-]*(\\d+)\\s*[\\s/-]+\\s*(\\d+)")
-    val combinedLbLtRegex = Regex("(?i)\\b(?:lb\\s*/\\s*lt|luas\\s*bangunan\\s*/\\s*luas\\s*tanah|lb\\s*-\\s*lt)\\s*[:\\s-]*(\\d+)\\s*[\\s/-]+\\s*(\\d+)")
+    val combinedLtLbRegex = Regex("(?i)\\b(?:lt\\s*/\\s*lb|luas\\s*tanah\\s*/\\s*luas\\s*bangunan|lt\\s*-\\s*lb)\\s*[:\\s-]*(\\d+(?:[.,]\\d+)?)\\s*[\\s/-]+\\s*(\\d+(?:[.,]\\d+)?)")
+    val combinedLbLtRegex = Regex("(?i)\\b(?:lb\\s*/\\s*lt|luas\\s*bangunan\\s*/\\s*luas\\s*tanah|lb\\s*-\\s*lt)\\s*[:\\s-]*(\\d+(?:[.,]\\d+)?)\\s*[\\s/-]+\\s*(\\d+(?:[.,]\\d+)?)")
     
     val combinedLtLbMatch = combinedLtLbRegex.find(lower)
     if (combinedLtLbMatch != null) {
@@ -1714,11 +2022,15 @@ private fun formatBulletPoint(line: String): String {
         return "• Luas Tanah : $ltVal m2\n• Luas Bangunan : $lbVal m2"
     }
     
-    // 1. Luas Tanah (LT)
-    if (lower.startsWith("luas tanah") || lower.startsWith("lt")) {
+    // 1. Luas Tanah (LT) — also handles standalone "Luas 120 m2" / "Luas : 120 m2"
+    if (lower.startsWith("luas tanah") || Regex("^lt\\b").containsMatchIn(lower) || Regex("^luas\\s*[:\\d]").containsMatchIn(lower)) {
         var value = cleanedLine.substringAfter(":").trim()
         if (value.isBlank() || value == cleanedLine) {
-            value = cleanedLine.replace("(?i)luas\\s*tanah".toRegex(), "").replace("(?i)\\blt\\b".toRegex(), "").trim()
+            value = cleanedLine
+                .replace("(?i)luas\\s*tanah".toRegex(), "")
+                .replace("(?i)^luas\\b".toRegex(), "")
+                .replace("(?i)\\blt\\b".toRegex(), "")
+                .trim()
         }
         val cleanValue = value.replace("(?i)m2".toRegex(), "")
                              .replace("(?i)m²".toRegex(), "")
@@ -1754,11 +2066,14 @@ private fun formatBulletPoint(line: String): String {
         return "• Luas Bangunan : $formattedVal"
     }
 
-    // 3. Menghadap
-    if (lower.startsWith("menghadap")) {
+    // 3. Menghadap / Hadap
+    if (lower.startsWith("menghadap") || Regex("^hadap\\b").containsMatchIn(lower)) {
         var value = cleanedLine.substringAfter(":").trim()
         if (value.isBlank() || value == cleanedLine) {
-            value = cleanedLine.replace("(?i)menghadap(?:\\s*ke\\s*arah)?".toRegex(), "").trim()
+            value = cleanedLine
+                .replace("(?i)menghadap(?:\\s*ke\\s*arah)?".toRegex(), "")
+                .replace("(?i)^hadap(?:\\s*ke\\s*arah)?".toRegex(), "")
+                .trim()
         }
         val direction = value.replaceFirstChar { if (it.isLowerCase()) it.titlecase(java.util.Locale.getDefault()) else it.toString() }
         return "• Menghadap ke Arah : ${direction.ifBlank { "Barat" }}"
@@ -1832,15 +2147,15 @@ private fun formatBulletPoint(line: String): String {
 private fun getCanonicalSpecKey(key: String): String {
     val k = key.lowercase().trim()
     return when {
-        k == "lt" || k == "luas tanah" -> "luas tanah"
+        k == "lt" || k == "luas tanah" || k == "luas" -> "luas tanah"
         k == "lb" || k == "luas bangunan" -> "luas bangunan"
         k == "kt" || k == "kamar tidur" -> "kamar tidur"
         k == "km" || k == "kamar mandi" -> "kamar mandi"
         k == "shm" || k == "sertifikat" -> "sertifikat"
-        k == "dimensi" -> "dimensi"
+        k == "dimensi" || k.startsWith("dimensi ") -> "dimensi"
         k == "garasi" -> "garasi"
         k == "carport" -> "carport"
-        k.contains("menghadap") -> "menghadap"
+        k.contains("menghadap") || k.startsWith("hadap") -> "menghadap"
         else -> k
     }
 }
@@ -2059,6 +2374,42 @@ internal fun buildInstagramCaption(
         }
     }
 
+    // Backfill missing core structured specs from top section ("Dengan Spek Sebagai Berikut :")
+    // when Deskripsi Lengkap omitted them (common in Ilham's listings).
+    if (useDeskripsiLengkapOnly && deskripsiLengkapAltIndex > 0) {
+        val coreSpecKeys = setOf(
+            "luas tanah", "luas bangunan", "kamar tidur", "kamar mandi",
+            "garasi", "carport", "sertifikat", "menghadap", "dimensi"
+        )
+        val topSpecLines = clean.substring(0, deskripsiLengkapAltIndex)
+            .split("\n")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        for (topLine in topSpecLines) {
+            val lowerTop = topLine.lowercase()
+            if (lowerTop.startsWith("dengan spek") || lowerTop.startsWith("dengan spesifikasi") ||
+                lowerTop.startsWith("listing id") || lowerTop.startsWith("harga")
+            ) continue
+
+            val formattedTop = formatBulletPoint(topLine)
+            for (bLine in formattedTop.split("\n").map { it.trim() }.filter { it.isNotEmpty() }) {
+                val cleanFormatted = bLine.removePrefix("•").trim()
+                val rawKey = if (cleanFormatted.contains(":")) cleanFormatted.substringBefore(":").trim() else cleanFormatted
+                val canonicalKey = getCanonicalSpecKey(rawKey)
+                if (canonicalKey in coreSpecKeys) {
+                    val alreadyExists = parsedBulletPoints.any {
+                        val c = it.removePrefix("•").trim()
+                        val rKey = if (c.contains(":")) c.substringBefore(":").trim() else c
+                        getCanonicalSpecKey(rKey) == canonicalKey
+                    }
+                    if (!alreadyExists) {
+                        parsedBulletPoints.add(bLine)
+                    }
+                }
+            }
+        }
+    }
+
     if (parsedBulletPoints.isEmpty()) {
         val details = parsePropertyDetails(rawDesc, idListing, rawPrice, judulTask, scrapedTitle)
         parsedBulletPoints.add("• Luas Tanah : ${details["lt"]} m2")
@@ -2072,8 +2423,8 @@ internal fun buildInstagramCaption(
 
     val sortedBulletPoints = sortBulletPoints(parsedBulletPoints)
 
-    // Build final caption without "Nego"
-    val category = getListingCategory(rawPrice, clean)
+    // Build final caption (include "Nego" if explicitly mentioned on the website)
+    val category = getListingCategory(rawPrice, clean, idListing)
     return buildString {
         append("raywhitecipete $category ID $idListing\n\n")
         append("$title\n\n")
@@ -2081,7 +2432,13 @@ internal fun buildInstagramCaption(
         sortedBulletPoints.forEach { append("$it\n") }
         append("\n")
         
-        val displayPrice = formatPropertyPriceFull(rawPrice, clean)
+        val baseDisplayPrice = formatPropertyPriceFull(rawPrice, clean, idListing)
+        val hasNegoOnWebsite = Regex("\\bnego\\b", RegexOption.IGNORE_CASE).containsMatchIn("$rawPrice\n$clean")
+        val displayPrice = if (hasNegoOnWebsite && !baseDisplayPrice.contains("nego", ignoreCase = true)) {
+            "$baseDisplayPrice Nego"
+        } else {
+            baseDisplayPrice
+        }
         append("$displayPrice\n\n")
         
         append(contactsStr)
@@ -2240,27 +2597,35 @@ private fun getInstagramCaptionContacts(
     }
 }
 
-private fun parsePriceStringToValue(priceStr: String): Long {
-    val lower = priceStr.lowercase().replace("rp", "").replace(".", "").replace(",", ".").trim()
-    val numMatcher = Regex("([0-9]+(?:\\.[0-9]+)?)").find(lower) ?: return 0L
+internal fun parsePriceStringToValue(priceStr: String): Long {
+    val lower = priceStr.lowercase().replace("rp.", "").replace("rp", "").trim()
+    val hasBillionUnit = Regex("\\b(milyar|miliar|m|b)\\b").containsMatchIn(lower) || lower.endsWith("m")
+    val hasMillionUnit = Regex("\\b(juta|jt|j)\\b").containsMatchIn(lower)
+
+    // If there is no M/Jt unit and the number uses thousand separators (e.g. "3,480,000,000" or "3.480.000.000"),
+    // strip all separators so it parses as 3480000000 instead of 3.48!
+    val thousandSepMatch = Regex("\\b(\\d{1,3}(?:[.,]\\d{3})+)\\b").find(lower)
+    if (!hasBillionUnit && !hasMillionUnit && thousandSepMatch != null) {
+        val digitsOnly = thousandSepMatch.groupValues[1].replace(".", "").replace(",", "")
+        return digitsOnly.toLongOrNull() ?: 0L
+    }
+
+    val normalized = lower.replace(",", ".")
+    val numMatcher = Regex("([0-9]+(?:\\.[0-9]+)?)").find(normalized) ?: return 0L
     val baseVal = numMatcher.groupValues[1].toDoubleOrNull() ?: return 0L
-    
+
     return when {
-        lower.contains("milyar") || lower.contains("miliar") || lower.contains(" m") || lower.endsWith("m") || lower.contains("b") -> {
-            (baseVal * 1_000_000_000L).toLong()
-        }
-        lower.contains("juta") || lower.contains("jt") || lower.contains("j") -> {
-            (baseVal * 1_000_000L).toLong()
-        }
-        else -> {
-            baseVal.toLong()
-        }
+        hasBillionUnit -> (baseVal * 1_000_000_000L).toLong()
+        hasMillionUnit -> (baseVal * 1_000_000L).toLong()
+        else -> baseVal.toLong()
     }
 }
 
 private fun isRentPriceValue(priceValue: Long, originalStr: String): Boolean {
     val lower = originalStr.lowercase()
-    if (lower.contains("tahun") || lower.contains("thn") || lower.contains("bulan") || lower.contains("bln") || lower.contains("sewa") || lower.contains("rent") || lower.contains("kontrak") || lower.contains("/th") || lower.contains("/bln")) {
+    if (Regex("\\b(tahun|thn|bulan|bln|sewa|disewa|disewakan|rent|kontrak)\\b").containsMatchIn(lower) ||
+        Regex("(?:/|\\bper\\s*)(th|thn|tahun|bln|bulan)\\b").containsMatchIn(lower)
+    ) {
         return true
     }
     if (priceValue in 1..999_999_999L) {
@@ -2269,38 +2634,63 @@ private fun isRentPriceValue(priceValue: Long, originalStr: String): Boolean {
     return false
 }
 
-private fun getListingCategory(rawPrice: String, rawDesc: String = "", idListing: String = ""): String {
+internal fun getListingCategory(rawPrice: String, rawDesc: String = "", idListing: String = ""): String {
     if (idListing.trim() == "12503") {
         return "[FOR SALE]"
     }
-    val combined = "$rawPrice $rawDesc".lowercase()
-    val hasRentKey = combined.contains("sewa") || combined.contains("rent") || combined.contains("kontrak") || combined.contains("/th") || combined.contains("/bln")
-    val hasSaleKey = combined.contains("jual") || combined.contains("sale") || parsePriceStringToValue(rawPrice) >= 1_000_000_000L
-    
+
+    val combined = "$rawPrice\n$rawDesc"
+    val lowerCombined = combined.lowercase()
+
+    // 1. PRIORITY 1: Explicit structured price labels from website ("Harga Jual" / "Harga Sewa")
+    val hasExplicitHargaJual = Regex("\\bharga\\s+jual\\b").containsMatchIn(lowerCombined)
+    val hasExplicitHargaSewa = Regex("\\bharga\\s+sewa\\b").containsMatchIn(lowerCombined)
+
+    if (hasExplicitHargaJual && hasExplicitHargaSewa) {
+        return "[FOR SALE / RENT]"
+    }
+    if (hasExplicitHargaJual && !hasExplicitHargaSewa) {
+        return "[FOR SALE]"
+    }
+    if (hasExplicitHargaSewa && !hasExplicitHargaJual) {
+        return "[FOR RENT]"
+    }
+
+    // 2. PRIORITY 2: Explicit status keywords with strict word boundaries
+    val hasRentKey = Regex("\\b(for\\s*rent|disewakan|disewa|sewa|kontrak)\\b").containsMatchIn(lowerCombined) ||
+        Regex("(?:/|\\bper\\s*)(th|thn|tahun|bln|bulan)\\b").containsMatchIn(lowerCombined)
+    val hasSaleKey = Regex("\\b(for\\s*sale|dijual|jual)\\b").containsMatchIn(lowerCombined)
+
+    if (hasRentKey && hasSaleKey) {
+        return "[FOR SALE / RENT]"
+    }
+    if (hasSaleKey) {
+        return "[FOR SALE]"
+    }
+    if (hasRentKey) {
+        return "[FOR RENT]"
+    }
+
+    // 3. PRIORITY 3: Fallback to price value heuristic (< 1 Miliar = FOR RENT, >= 1 Miliar = FOR SALE)
     val priceParts = rawPrice.split(Regex("\\s*/\\s*|\\s+dan\\s+|\\s*&\\s*")).filter { it.isNotBlank() }
-    
-    if (priceParts.size > 1 || (hasRentKey && hasSaleKey && combined.contains("rp"))) {
+    if (priceParts.size > 1) {
         var hasRent = false
         var hasSale = false
         for (part in priceParts) {
             val value = parsePriceStringToValue(part)
             if (isRentPriceValue(value, part)) {
                 hasRent = true
-            } else {
+            } else if (value >= 1_000_000_000L) {
                 hasSale = true
             }
         }
-        if ((hasRent && hasSale) || (hasRentKey && hasSaleKey)) {
-            return "[FOR SALE / RENT]"
-        }
+        if (hasRent && hasSale) return "[FOR SALE / RENT]"
+        if (hasRent) return "[FOR RENT]"
+        if (hasSale) return "[FOR SALE]"
     }
-    
+
     val value = parsePriceStringToValue(rawPrice)
-    if (isRentPriceValue(value, rawPrice) || (hasRentKey && !hasSaleKey)) {
-        return "[FOR RENT]"
-    } else {
-        return "[FOR SALE]"
-    }
+    return if (isRentPriceValue(value, rawPrice)) "[FOR RENT]" else "[FOR SALE]"
 }
 
 private fun formatPropertyPriceFull(rawPrice: String, rawDesc: String, idListing: String = ""): String {
@@ -2426,11 +2816,11 @@ private fun formatSinglePriceCompact(raw: String): String {
         if (longVal != null) {
             if (longVal >= 1_000_000_000L) {
                 val mVal = longVal.toDouble() / 1_000_000_000.0
-                val formatted = if (mVal % 1.0 == 0.0) mVal.toInt().toString() else String.format(java.util.Locale.US, "%.2f", mVal).trimEnd('0').trimEnd('.')
+                val formatted = if (mVal % 1.0 == 0.0) mVal.toInt().toString() else String.format(java.util.Locale.US, "%.2f", mVal).trimEnd('0').trimEnd('.').replace('.', ',')
                 return "Harga Rp $formatted M$suffix"
             } else if (longVal >= 1_000_000L) {
                 val jtVal = longVal.toDouble() / 1_000_000.0
-                val formatted = if (jtVal % 1.0 == 0.0) jtVal.toInt().toString() else String.format(java.util.Locale.US, "%.2f", jtVal).trimEnd('0').trimEnd('.')
+                val formatted = if (jtVal % 1.0 == 0.0) jtVal.toInt().toString() else String.format(java.util.Locale.US, "%.2f", jtVal).trimEnd('0').trimEnd('.').replace('.', ',')
                 return "Harga Rp $formatted Jt$suffix"
             }
         }
@@ -2442,6 +2832,7 @@ private fun formatSinglePriceCompact(raw: String): String {
             .replace("PER METER", "").replace("PER M2", "").replace("PER M²", "")
             .replace("/ M2", "").replace("/M2", "").replace("/ M²", "").replace("/M²", "")
             .replace("/ METER", "").replace("/METER", "").trim()
+            .replace(Regex("(\\d)\\.(\\d)"), "$1,$2")
             
         if (!cleanM.startsWith("Rp", ignoreCase = true)) {
             cleanM = "Rp $cleanM"

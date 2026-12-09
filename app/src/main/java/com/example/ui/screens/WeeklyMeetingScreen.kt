@@ -169,15 +169,15 @@ fun WeeklyMeetingScreen(
             }
             
             // Category/Posting Status filter
+            val isPostedIg = listing.postingIg.trim().lowercase() in listOf("done", "ya", "yes", "true", "✔", "1")
             val matchesFilter = when (selectedFilter) {
                 "Hot Property" -> listing.keterangan.contains("hot", ignoreCase = true)
                 "Foto Ulang" -> listing.keterangan.contains("foto ulang", ignoreCase = true) || listing.keterangan.contains("ulang", ignoreCase = true)
                 "IG" -> listing.keterangan.contains("ig", ignoreCase = true) || listing.keterangan.contains("instagram", ignoreCase = true)
-                "Sudah Posting IG" -> listing.postingIg.lowercase() == "true"
+                "Sudah Posting IG" -> isPostedIg
                 "Belum Posting IG" -> {
                     val isIgProperty = listing.keterangan.contains("ig", ignoreCase = true) || listing.keterangan.contains("instagram", ignoreCase = true)
-                    val isPosted = listing.postingIg.lowercase() == "true"
-                    isIgProperty && !isPosted
+                    isIgProperty && !isPostedIg
                 }
                 else -> true
             }

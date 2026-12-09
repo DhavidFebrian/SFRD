@@ -128,9 +128,9 @@ fun SchedulingDialog(
         val scheduled = filteredListings.filter {
             val jadwal = it.jadwalPosting.trim()
             jadwal.isNotEmpty() && jadwal != "-" && !jadwal.lowercase().contains("belum")
-        }.sortedBy { listing ->
-            parseJadwalPostingDateToDate(listing.jadwalPosting)
-        }
+        }.map { listing ->
+            listing to parseJadwalPostingDateToDate(listing.jadwalPosting)
+        }.sortedBy { it.second }.map { it.first }
 
         Pair(unscheduled, scheduled)
     }
@@ -1465,7 +1465,9 @@ fun SchedulingScreenContent(
         val scheduled = filteredListings.filter {
             val jadwal = it.jadwalPosting.trim()
             jadwal.isNotEmpty() && jadwal != "-" && !jadwal.lowercase().contains("belum")
-        }.sortedBy { parseJadwalPostingDateToDate(it.jadwalPosting) }
+        }.map { listing ->
+            listing to parseJadwalPostingDateToDate(listing.jadwalPosting)
+        }.sortedBy { it.second }.map { it.first }
         Pair(unscheduled, scheduled)
     }
 

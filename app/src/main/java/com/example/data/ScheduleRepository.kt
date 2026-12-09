@@ -17,6 +17,18 @@ class ScheduleRepository(
     private val preferenceManager: PreferenceManager
 ) {
     private val syncMutex = Mutex()
+    private val moshi: com.squareup.moshi.Moshi by lazy {
+        com.squareup.moshi.Moshi.Builder()
+            .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
+            .build()
+    }
+    private val combinedResponseAdapter by lazy {
+        moshi.adapter(com.example.network.CombinedSheetResponse::class.java)
+    }
+    private val legacyScheduleListAdapter by lazy {
+        val type = com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.network.SheetSchedule::class.java)
+        moshi.adapter<List<com.example.network.SheetSchedule>>(type)
+    }
     val allSchedules: Flow<List<Schedule>> = scheduleDao.getAllSchedules()
     val allEditFotoTasks: Flow<List<EditFotoTask>> = editFotoTaskDao.getAllEditFotoTasks()
 
@@ -82,8 +94,13 @@ class ScheduleRepository(
     }
 
     // Sync from Google Sheets API with robust filtering and backward compatibility across all months
-    suspend fun syncFromGoogleSheets(): Result<Unit> = syncMutex.withLock {
-        val monthsToSync = listOf("Juni 2026", "Juli 2026", "Agustus 2026", "September 2026", "Oktober 2026", "November 2026", "Desember 2026", "Foto Ulang")
+    suspend fun syncFromGoogleSheets(fullSync: Boolean = true): Result<Unit> = syncMutex.withLock {
+        val allMonths = listOf("Juni 2026", "Juli 2026", "Agustus 2026", "September 2026", "Oktober 2026", "November 2026", "Desember 2026", "Foto Ulang")
+        val monthsToSync = if (fullSync) {
+            allMonths
+        } else {
+            listOf(preferenceManager.selectedMonth.ifBlank { "Juni 2026" }, "Foto Ulang").distinct()
+        }
         val schedulesList = mutableListOf<Schedule>()
         val editFotoTaskList = mutableListOf<EditFotoTask>()
         val successfullyFetchedSheets = mutableSetOf<String>()
@@ -110,16 +127,11 @@ class ScheduleRepository(
 
             val results = deferreds.mapNotNull { it.await() }
 
-            val moshi = com.squareup.moshi.Moshi.Builder()
-                .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
-                .build()
-
             for ((month, jsonString) in results) {
                 try {
                     if (jsonString.startsWith("{")) {
                         // Combined response format
-                        val adapter = moshi.adapter(com.example.network.CombinedSheetResponse::class.java)
-                        val response = adapter.fromJson(jsonString)
+                        val response = combinedResponseAdapter.fromJson(jsonString)
                         if (response != null) {
                             response.schedules.forEach {
                                 schedulesList.add(mapSheetScheduleToSchedule(it, month))
@@ -130,9 +142,7 @@ class ScheduleRepository(
                         }
                     } else if (jsonString.startsWith("[")) {
                         // Legacy response format (only list of schedules)
-                        val type = com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.network.SheetSchedule::class.java)
-                        val adapter = moshi.adapter<List<com.example.network.SheetSchedule>>(type)
-                        val list = adapter.fromJson(jsonString)
+                        val list = legacyScheduleListAdapter.fromJson(jsonString)
                         list?.forEach {
                             schedulesList.add(mapSheetScheduleToSchedule(it, month))
                         }
@@ -149,17 +159,32 @@ class ScheduleRepository(
             return Result.failure(lastError!!)
         }
 
-        // Sync Schedules in transaction
-        val unsyncedSchedules = scheduleDao.getAllSchedules().first().filter { !it.synced }
-        scheduleDao.updateSchedulesTransaction(
-            newSchedules = schedulesList,
-            unsyncedSchedules = unsyncedSchedules,
-            fetchedSheetNames = successfullyFetchedSheets
-        )
+        // Sync Schedules in transaction only if data actually changed
+        val currentSchedules = scheduleDao.getAllSchedules().first()
+        val unsyncedSchedules = currentSchedules.filter { !it.synced }
+        val existingSyncedForFetchedSheets = currentSchedules
+            .filter { it.synced && successfullyFetchedSheets.contains(it.sheetName) }
+            .map { it.copy(id = 0) }
+        val incomingForFetchedSheets = schedulesList.map { it.copy(id = 0) }
 
-        // Sync Edit Foto Tasks in transaction
-        val unsyncedTasks = editFotoTaskDao.getAllEditFotoTasks().first().filter { !it.synced }
-        editFotoTaskDao.updateEditFotoTasksTransaction(editFotoTaskList, unsyncedTasks)
+        if (existingSyncedForFetchedSheets != incomingForFetchedSheets) {
+            scheduleDao.updateSchedulesTransaction(
+                newSchedules = schedulesList,
+                unsyncedSchedules = unsyncedSchedules,
+                fetchedSheetNames = successfullyFetchedSheets
+            )
+        }
+
+        // Sync Edit Foto Tasks in transaction only when doing fullSync and tasks changed
+        if (fullSync) {
+            val currentTasks = editFotoTaskDao.getAllEditFotoTasks().first()
+            val unsyncedTasks = currentTasks.filter { !it.synced }
+            val existingSyncedTasks = currentTasks.filter { it.synced }.map { it.copy(id = 0) }
+            val incomingTasks = editFotoTaskList.map { it.copy(id = 0) }
+            if (existingSyncedTasks != incomingTasks) {
+                editFotoTaskDao.updateEditFotoTasksTransaction(editFotoTaskList, unsyncedTasks)
+            }
+        }
 
         return Result.success(Unit)
     }

@@ -358,6 +358,19 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
 
     private val db = AppDatabase.getDatabase(application)
     private val preferenceManager = PreferenceManager(application)
+
+    private val sharedMoshi: Moshi by lazy {
+        Moshi.Builder()
+            .addLast(KotlinJsonAdapterFactory())
+            .build()
+    }
+    private val combinedSheetAdapter by lazy {
+        sharedMoshi.adapter(com.example.network.CombinedSheetResponse::class.java)
+    }
+    private val legacySheetScheduleListAdapter by lazy {
+        val type = com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.network.SheetSchedule::class.java)
+        sharedMoshi.adapter<List<com.example.network.SheetSchedule>>(type)
+    }
     
     // Set up Retrofit dynamically
     private val apiService: SheetsApiService by lazy {
@@ -373,14 +386,10 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
             .addInterceptor(logging)
             .build()
 
-        val moshi = Moshi.Builder()
-            .addLast(KotlinJsonAdapterFactory())
-            .build()
-
         Retrofit.Builder()
             .baseUrl("https://script.google.com/") // Placeholder, URL bypassed by @Url
             .client(okHttpClient)
-            .addConverterFactory(MoshiConverterFactory.create(moshi))
+            .addConverterFactory(MoshiConverterFactory.create(sharedMoshi))
             .build()
             .create(SheetsApiService::class.java)
     }
@@ -729,7 +738,7 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
                 val separator = if (baseUrl.contains("?")) "&" else "?"
                 val url = "$baseUrl${separator}action=get_captions"
                 val request = okhttp3.Request.Builder().url(url).build()
-                val client = okhttp3.OkHttpClient()
+                val client = getOrCreateScrapingClient()
                 val response = client.newCall(request).execute()
                 val body = response.body?.string()
                 if (response.isSuccessful && !body.isNullOrBlank()) {
@@ -892,7 +901,7 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
 
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
-                val client = okhttp3.OkHttpClient()
+                val client = getOrCreateScrapingClient()
                 val jsonBody = org.json.JSONObject().apply {
                     put("action", "save_caption")
                     put("idListing", idListing.trim())
@@ -2573,15 +2582,18 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
     private val _listingTitleMap = MutableStateFlow<Map<String, String>>(emptyMap())
     val listingTitleMap: StateFlow<Map<String, String>> = _listingTitleMap.asStateFlow()
 
-    // Track active scraping listing IDs
+    // Track active scraping listing IDs and throttle concurrent scrapes
     private val _activeScrapes = MutableStateFlow<Set<String>>(emptySet())
     val activeScrapes: StateFlow<Set<String>> = _activeScrapes.asStateFlow()
+    private val inFlightScrapes = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val scrapeSemaphore = kotlinx.coroutines.sync.Semaphore(4)
 
     fun fetchListingImageIfNeeded(idListing: String, defaultMeName: String = "", forceRefresh: Boolean = false) {
         val cleanId = idListing.trim()
         if (cleanId.isBlank()) return
         
         if (!forceRefresh) {
+            if (inFlightScrapes.contains(cleanId)) return
             // 1. Check if cache is stale (older than 24 hours) — if so, bypass cache and re-fetch
             val isCacheStale = preferenceManager.isListingCacheStale(cleanId)
 
@@ -2607,14 +2619,22 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
 
                 if (!isMismatchedCache && cachedImg != null && cachedGallery != null && cachedTitle != null && cachedDesc != null) {
                     val cleanedCachedDesc = cleanListingDescription(cachedDesc)
-                    _listingImagesMap.update { it + (cleanId to cachedImg) }
-                    _listingImagesGalleryMap.update { it + (cleanId to cachedGallery) }
-                    _listingTitleMap.update { it + (cleanId to cachedTitle) }
-                    _listingDescMap.update { it + (cleanId to cleanedCachedDesc) }
+                    if (_listingImagesMap.value[cleanId] != cachedImg) {
+                        _listingImagesMap.update { it + (cleanId to cachedImg) }
+                    }
+                    if (_listingImagesGalleryMap.value[cleanId] != cachedGallery) {
+                        _listingImagesGalleryMap.update { it + (cleanId to cachedGallery) }
+                    }
+                    if (_listingTitleMap.value[cleanId] != cachedTitle) {
+                        _listingTitleMap.update { it + (cleanId to cachedTitle) }
+                    }
+                    if (_listingDescMap.value[cleanId] != cleanedCachedDesc) {
+                        _listingDescMap.update { it + (cleanId to cleanedCachedDesc) }
+                    }
                     if (cleanedCachedDesc != cachedDesc) {
                         preferenceManager.saveListingDesc(cleanId, cleanedCachedDesc)
                     }
-                    if (cachedPrice != null) {
+                    if (cachedPrice != null && _listingPriceMap.value[cleanId] != cachedPrice) {
                         _listingPriceMap.update { it + (cleanId to cachedPrice) }
                     }
                     if (cachedAgentStr != null) {
@@ -2628,7 +2648,9 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
                                 email = getAgentEmailByName(parts[0]),
                                 instagram = getAgentInstagramByName(parts[0])
                             )
-                            _agentInfoMap.update { it + (cleanId to aInfo) }
+                            if (_agentInfoMap.value[cleanId] != aInfo) {
+                                _agentInfoMap.update { it + (cleanId to aInfo) }
+                            }
                         }
                     }
                     return
@@ -2644,10 +2666,14 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
+        if (!inFlightScrapes.add(cleanId)) return
+
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             _activeScrapes.update { it + cleanId }
             val url = "https://raywhitecipete.net/ListingView/Detail/$cleanId"
             try {
+                scrapeSemaphore.acquire()
+                try {
                 val client = getOrCreateScrapingClient()
                 val request = okhttp3.Request.Builder()
                     .url(url)
@@ -2913,11 +2939,9 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
                             }
                         }
                         
-                        // Parse agent name using Jsoup selectors
+                        // Parse agent name using Jsoup selectors (reuse parsed doc)
                         var agentNameFromDoc = ""
                         try {
-                            val doc = org.jsoup.Jsoup.parse(html)
-                            
                             // 1. Check for co-listing using precise selectors
                             val co1 = doc.select("body > section:nth-of-type(3) > div > div > div > div > div > div > div > div:nth-child(2) > div:nth-child(2) > div > div:nth-child(1) > div > div:nth-child(1) > h5").firstOrNull()?.text()?.trim() ?:
                                       doc.select("body > section:nth-of-type(3) > div > div > div > div > div > div > div > div:nth-child(2) > div:nth-child(2) > div > div:nth-child(1) h5").firstOrNull()?.text()?.trim() ?:
@@ -3016,11 +3040,10 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
                             finalAgentPhone = getAgentPhoneByName(finalAgentName)
                         }
                         
-                        // Parse Price, Title & Description
+                        // Parse Price, Title & Description (reuse parsed doc)
                         var parsedPrice = ""
                         val priceCandidates = mutableListOf<String>()
                         try {
-                            val doc = org.jsoup.Jsoup.parse(html)
                             // Extract h4 tags under section 3 first (as used on raywhitecipete details pages)
                             val h4s = doc.select("body > section:nth-of-type(3) h4, body > section:nth-of-type(3) h3, #buy h4, h4")
                             for (h4 in h4s) {
@@ -3057,8 +3080,6 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
                         var parsedTitle = ""
                         var parsedDesc = ""
                         try {
-                            val doc = org.jsoup.Jsoup.parse(html)
-                            
                             // 1. Scrape Title
                             var titleEl = doc.select("body > section:nth-of-type(3) > div > div > div > div > div > div > div > div:nth-child(2) > div:nth-child(1) > div > h4").firstOrNull()
                             if (titleEl == null) {
@@ -3144,13 +3165,17 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
                             parsedDesc = "Deskripsi tidak tersedia di websiteListing. Silakan hubungi agent terkait."
                         }
 
-                        _listingPriceMap.update { current ->
-                            current + (cleanId to parsedPrice)
+                        if (_listingPriceMap.value[cleanId] != parsedPrice) {
+                            _listingPriceMap.update { current ->
+                                current + (cleanId to parsedPrice)
+                            }
                         }
-                        _listingDescMap.update { current ->
-                            current + (cleanId to parsedDesc)
+                        if (_listingDescMap.value[cleanId] != parsedDesc) {
+                            _listingDescMap.update { current ->
+                                current + (cleanId to parsedDesc)
+                            }
                         }
-                        if (parsedTitle.isNotBlank()) {
+                        if (parsedTitle.isNotBlank() && _listingTitleMap.value[cleanId] != parsedTitle) {
                             _listingTitleMap.update { current ->
                                 current + (cleanId to parsedTitle)
                             }
@@ -3158,11 +3183,15 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
 
                         // Update cache with results
                         if (allImages.isNotEmpty()) {
-                            _listingImagesMap.update { current ->
-                                current + (cleanId to allImages.first())
+                            if (_listingImagesMap.value[cleanId] != allImages.first()) {
+                                _listingImagesMap.update { current ->
+                                    current + (cleanId to allImages.first())
+                                }
                             }
-                            _listingImagesGalleryMap.update { current ->
-                                current + (cleanId to allImages)
+                            if (_listingImagesGalleryMap.value[cleanId] != allImages) {
+                                _listingImagesGalleryMap.update { current ->
+                                    current + (cleanId to allImages)
+                                }
                             }
                         }
                         
@@ -3174,8 +3203,10 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
                             email = getAgentEmailByName(finalAgentName),
                             instagram = getAgentInstagramByName(finalAgentName)
                         )
-                        _agentInfoMap.update { current ->
-                            current + (cleanId to agentInfo)
+                        if (_agentInfoMap.value[cleanId] != agentInfo) {
+                            _agentInfoMap.update { current ->
+                                current + (cleanId to agentInfo)
+                            }
                         }
 
                         // Trigger scraper alert notification if this listing was scraping-detected
@@ -3193,9 +3224,13 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
                         preferenceManager.saveListingCacheTime(cleanId) // record fetch time for TTL
                     }
                 }
+                } finally {
+                    scrapeSemaphore.release()
+                }
             } catch (e: Exception) {
                 e.printStackTrace()
             } finally {
+                inFlightScrapes.remove(cleanId)
                 _activeScrapes.update { it - cleanId }
             }
         }
@@ -3796,9 +3831,9 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
                 _syncStatus.value = SyncState.Success(msg)
                 fetchYearlyIgPostingHistory()
 
-                // Force background refresh of listing images/details for active schedules to keep them synchronized and fresh!
+                // Background refresh of listing images/details for active schedules (using cache if valid so UI stays instant)
                 allSchedules.value.map { it.idListing }.distinct().filter { it.isNotBlank() }.forEach { id ->
-                    fetchListingImageIfNeeded(id, forceRefresh = true)
+                    fetchListingImageIfNeeded(id, forceRefresh = false)
                 }
             }.onFailure { err ->
                 _syncStatus.value = SyncState.Error("Gagal mengambil data terbaru: ${err.localizedMessage ?: "Masalah koneksi"}")
@@ -3813,7 +3848,7 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
         if (silentSyncJob?.isActive == true) return
         silentSyncJob = viewModelScope.launch {
             repository.syncPendingSchedules()
-            repository.syncFromGoogleSheets()
+            repository.syncFromGoogleSheets(fullSync = false)
             syncChats()
             fetchYearlyIgPostingHistory()
         }
@@ -4204,16 +4239,11 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
                 val responseBody = apiService.getSchedules(url)
                 val jsonString = responseBody.string().trim()
                 
-                val moshi = com.squareup.moshi.Moshi.Builder()
-                    .addLast(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
-                    .build()
-                
                 val chatList = mutableListOf<ChatMessage>()
                 var isFallbackDetected = false
 
                 if (jsonString.startsWith("{")) {
-                    val adapter = moshi.adapter(com.example.network.CombinedSheetResponse::class.java)
-                    val response = adapter.fromJson(jsonString)
+                    val response = combinedSheetAdapter.fromJson(jsonString)
                     if (response != null) {
                         val schedules = response.schedules
                         val hasRealSchedules = schedules.any { it.lokasi.isNotBlank() && it.lokasi != "CHAT_MESSAGE" }
@@ -4226,9 +4256,7 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
                 } else if (jsonString.startsWith("[")) {
-                    val type = com.squareup.moshi.Types.newParameterizedType(List::class.java, com.example.network.SheetSchedule::class.java)
-                    val adapter = moshi.adapter<List<com.example.network.SheetSchedule>>(type)
-                    val list = adapter.fromJson(jsonString)
+                    val list = legacySheetScheduleListAdapter.fromJson(jsonString)
                     if (list != null) {
                         val hasRealSchedules = list.any { it.lokasi.isNotBlank() && it.lokasi != "CHAT_MESSAGE" }
                         if (hasRealSchedules) {
@@ -4244,8 +4272,13 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
                 _isChatSheetMissing.value = isFallbackDetected
 
                 if (!isFallbackDetected) {
-                    val unsynced = db.chatMessageDao().getAllMessages().first().filter { !it.synced }
-                    db.chatMessageDao().updateChatMessagesTransaction(chatList, unsynced)
+                    val existingMessages = db.chatMessageDao().getAllMessages().first()
+                    val unsynced = existingMessages.filter { !it.synced }
+                    val existingSynced = existingMessages.filter { it.synced }.map { it.copy(id = 0) }
+                    val incomingSynced = chatList.map { it.copy(id = 0) }
+                    if (existingSynced != incomingSynced) {
+                        db.chatMessageDao().updateChatMessagesTransaction(chatList, unsynced)
+                    }
                 }
             } catch (e: Exception) {
                 android.util.Log.e("ChatSync", "Failed to sync chats", e)

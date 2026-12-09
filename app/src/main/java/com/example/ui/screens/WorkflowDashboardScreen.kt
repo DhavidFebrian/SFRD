@@ -80,28 +80,37 @@ fun WorkflowDashboardScreen(
 
     // 2. Photo Sessions filtered for Selected Month & This Week
     val currentMonthSchedules = remember(allSchedules, selectedMonth) {
-        val monthNorm = selectedMonth.replace("Recap Meeting ", "").trim().lowercase()
-        val targetMonthNum = when {
-            monthNorm.contains("jan") -> "01"
-            monthNorm.contains("feb") -> "02"
-            monthNorm.contains("mar") -> "03"
-            monthNorm.contains("apr") -> "04"
-            monthNorm.contains("mei") || monthNorm.contains("may") -> "05"
-            monthNorm.contains("jun") -> "06"
-            monthNorm.contains("jul") -> "07"
-            monthNorm.contains("agu") || monthNorm.contains("aug") -> "08"
-            monthNorm.contains("sep") -> "09"
-            monthNorm.contains("okt") || monthNorm.contains("oct") -> "10"
-            monthNorm.contains("nov") -> "11"
-            monthNorm.contains("des") || monthNorm.contains("dec") -> "12"
-            else -> ""
-        }
-        if (targetMonthNum.isEmpty()) {
-            allSchedules
+        val cleanMonth = selectedMonth.replace("Recap Meeting ", "").trim()
+        val monthNorm = cleanMonth.lowercase()
+        if (monthNorm == "foto ulang") {
+            allSchedules.filter { s -> s.sheetName.equals("Foto Ulang", ignoreCase = true) }
         } else {
-            allSchedules.filter { s ->
-                val norm = normalizeDate(s.tanggal)
-                if (norm.length >= 7) norm.substring(5, 7) == targetMonthNum else true
+            val targetMonthNum = when {
+                monthNorm.contains("jan") -> "01"
+                monthNorm.contains("feb") -> "02"
+                monthNorm.contains("mar") -> "03"
+                monthNorm.contains("apr") -> "04"
+                monthNorm.contains("mei") || monthNorm.contains("may") -> "05"
+                monthNorm.contains("jun") -> "06"
+                monthNorm.contains("jul") -> "07"
+                monthNorm.contains("agu") || monthNorm.contains("aug") -> "08"
+                monthNorm.contains("sep") -> "09"
+                monthNorm.contains("okt") || monthNorm.contains("oct") -> "10"
+                monthNorm.contains("nov") -> "11"
+                monthNorm.contains("des") || monthNorm.contains("dec") -> "12"
+                else -> ""
+            }
+            if (targetMonthNum.isEmpty()) {
+                allSchedules
+            } else {
+                allSchedules.filter { s ->
+                    if (s.sheetName.isNotBlank()) {
+                        s.sheetName.equals(cleanMonth, ignoreCase = true)
+                    } else {
+                        val norm = normalizeDate(s.tanggal)
+                        if (norm.length >= 7) norm.substring(5, 7) == targetMonthNum else true
+                    }
+                }
             }
         }
     }
@@ -765,85 +774,40 @@ private fun OverallProgressCard(
     postHariIniCount: Int,
     unscheduledPublish: Int
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "overall_progress_loop")
+    val borderBrush = remember {
+        Brush.linearGradient(
+            colors = listOf(
+                Color(0xFF38BDF8),
+                Color(0xFF818CF8),
+                Color(0xFF34D399),
+                Color(0xFF38BDF8)
+            )
+        )
+    }
+    val cardBgBrush = remember {
+        Brush.linearGradient(
+            colors = listOf(
+                Color(0xFF0F172A),
+                Color(0xFF1E3A8A),
+                Color(0xFF0F766E),
+                Color(0xFF1E1B4B)
+            )
+        )
+    }
 
-    val borderAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 6000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "border_angle"
-    )
-
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.18f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_scale"
-    )
-
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.7f,
-        targetValue = 0.15f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_alpha"
-    )
-
-    // Continuous rotating border beam wrapper
+    // Static gradient border wrapper (zero continuous frame redraw overhead)
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(22.dp))
-            .drawWithContent {
-                val brush = Brush.sweepGradient(
-                    colors = listOf(
-                        Color(0xFF38BDF8),
-                        Color(0xFF818CF8),
-                        Color(0x2238BDF8),
-                        Color(0xFF34D399),
-                        Color(0xFF38BDF8)
-                    )
-                )
-                rotate(borderAngle) {
-                    drawCircle(
-                        brush = brush,
-                        radius = size.maxDimension
-                    )
-                }
-                drawContent()
-            }
+            .background(borderBrush)
             .padding(1.5.dp) // Border thickness
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(21.dp))
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(
-                            Color(0xFF0F172A),
-                            Color(0xFF1E3A8A),
-                            Color(0xFF0F766E),
-                            Color(0xFF1E1B4B)
-                        ),
-                        start = androidx.compose.ui.geometry.Offset(
-                            (kotlin.math.cos(Math.toRadians(borderAngle.toDouble())) * 300).toFloat(),
-                            (kotlin.math.sin(Math.toRadians(borderAngle.toDouble())) * 300).toFloat()
-                        ),
-                        end = androidx.compose.ui.geometry.Offset(
-                            (-kotlin.math.cos(Math.toRadians(borderAngle.toDouble())) * 300).toFloat() + 800f,
-                            (-kotlin.math.sin(Math.toRadians(borderAngle.toDouble())) * 300).toFloat() + 800f
-                        )
-                    )
-                )
+                .background(cardBgBrush)
                 .padding(20.dp)
         ) {
             Column {
@@ -892,11 +856,10 @@ private fun OverallProgressCard(
                         modifier = Modifier.size(68.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        // Pulsing outer beacon ring
                         Box(
                             modifier = Modifier
-                                .size(64.dp * pulseScale)
-                                .background(Color(0xFF38BDF8).copy(alpha = pulseAlpha * 0.4f), CircleShape)
+                                .size(64.dp)
+                                .background(Color(0xFF38BDF8).copy(alpha = 0.16f), CircleShape)
                         )
                         CircularProgressIndicator(
                             progress = { progress },

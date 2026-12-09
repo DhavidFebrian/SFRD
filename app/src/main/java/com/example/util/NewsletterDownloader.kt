@@ -27,6 +27,111 @@ import java.io.IOException
 
 object NewsletterDownloader {
     private const val TAG = "NewsletterDownloader"
+    internal const val MAX_COVER_DATE_LINE_CHARS = 20
+
+    internal data class CoverTitleLayout(
+        val line1: String,
+        val line2: String,
+        val line3: String,
+        val line1Y: Float,
+        val line2Y: Float?,
+        val line3Y: Float?,
+        val subtitleY: Float
+    )
+
+    internal fun buildCoverTitleLayout(pdfTitle: String): CoverTitleLayout {
+        val cleanedPdfTitle = pdfTitle
+            .replace("\\b(20\\d{2})\\s+\\1\\b".toRegex(), "$1")
+            .trim()
+            .replace("\\s+".toRegex(), " ")
+        val titleUpper = cleanedPdfTitle.uppercase()
+
+        val line1: String
+        val rawDateLine: String
+        if (titleUpper.startsWith("HOT PROPERTY")) {
+            line1 = "HOT PROPERTY"
+            rawDateLine = titleUpper.removePrefix("HOT PROPERTY").trim()
+        } else if (titleUpper.startsWith("HOT LISTING")) {
+            line1 = "HOT LISTING"
+            rawDateLine = titleUpper.removePrefix("HOT LISTING").trim()
+        } else {
+            val words = titleUpper.split(" ").filter { it.isNotBlank() }
+            if (words.size > 2) {
+                line1 = words.take(2).joinToString(" ")
+                rawDateLine = words.drop(2).joinToString(" ")
+            } else {
+                line1 = titleUpper.ifBlank { "HOT PROPERTY" }
+                rawDateLine = ""
+            }
+        }
+
+        val (line2, line3) = splitCoverDateLines(rawDateLine, MAX_COVER_DATE_LINE_CHARS)
+
+        return when {
+            line2.isBlank() -> CoverTitleLayout(
+                line1 = line1,
+                line2 = "",
+                line3 = "",
+                line1Y = 1450f,
+                line2Y = null,
+                line3Y = null,
+                subtitleY = 1650f
+            )
+            line3.isNotBlank() -> CoverTitleLayout(
+                line1 = line1,
+                line2 = line2,
+                line3 = line3,
+                line1Y = 1340f,
+                line2Y = 1470f,
+                line3Y = 1600f,
+                subtitleY = 1740f
+            )
+            else -> CoverTitleLayout(
+                line1 = line1,
+                line2 = line2,
+                line3 = "",
+                line1Y = 1370f,
+                line2Y = 1510f,
+                line3Y = null,
+                subtitleY = 1650f
+            )
+        }
+    }
+
+    internal fun splitCoverDateLines(
+        dateText: String,
+        maxCharsPerLine: Int = MAX_COVER_DATE_LINE_CHARS
+    ): Pair<String, String> {
+        val normalized = dateText.trim().replace("\\s+".toRegex(), " ")
+        if (normalized.isBlank() || normalized.length <= maxCharsPerLine) {
+            return normalized to ""
+        }
+
+        val splitIndex = normalized.lastIndexOf(' ', startIndex = maxCharsPerLine)
+        var line2: String
+        var line3: String
+        if (splitIndex > 0) {
+            line2 = normalized.substring(0, splitIndex).trim()
+            line3 = normalized.substring(splitIndex + 1).trim()
+
+            // Avoid leaving a trailing end-day orphaned after "-" on line 2
+            // (e.g. "28 SEPTEMBER - 4" / "OKTOBER 2026" -> "28 SEPTEMBER -" / "4 OKTOBER 2026").
+            val danglingDayMatch = "^(.*-)\\s+(\\d{1,2})$".toRegex().matchEntire(line2)
+            if (danglingDayMatch != null && line3.firstOrNull()?.isLetter() == true) {
+                val movedLine2 = danglingDayMatch.groupValues[1].trim()
+                val movedLine3 = "${danglingDayMatch.groupValues[2]} $line3"
+                if (movedLine2.isNotEmpty() && movedLine3.length <= maxCharsPerLine) {
+                    line2 = movedLine2
+                    line3 = movedLine3
+                }
+            }
+        } else {
+            line2 = normalized.substring(0, maxCharsPerLine)
+            line3 = normalized.substring(maxCharsPerLine).trim()
+        }
+
+        return line2 to line3
+    }
 
     // Simple custom CookieJar that returns all captured cookies
     private class SimpleCookieJar : CookieJar {
@@ -433,35 +538,36 @@ object NewsletterDownloader {
             textSize = 60f // Perbesar teks subjudul ke 60f (dari 56f)
         }
 
-        val cleanedPdfTitle = pdfTitle.replace("\\b(20\\d{2})\\s+\\1\\b".toRegex(), "$1")
-        val titleUpper = cleanedPdfTitle.uppercase()
-        var line1 = "HOT PROPERTY"
-        var line2 = ""
-        if (titleUpper.startsWith("HOT PROPERTY")) {
-            line1 = "HOT PROPERTY"
-            line2 = titleUpper.removePrefix("HOT PROPERTY").trim()
-        } else if (titleUpper.startsWith("HOT LISTING")) {
-            line1 = "HOT LISTING"
-            line2 = titleUpper.removePrefix("HOT LISTING").trim()
-        } else {
-            val words = titleUpper.split(" ")
-            if (words.size > 2) {
-                line1 = words.take(2).joinToString(" ")
-                line2 = words.drop(2).joinToString(" ")
-            } else {
-                line1 = titleUpper
+        // 4. Build wrapped title layout (date max 20 chars on line 2, overflow to line 3)
+        // and draw directly on the clean template without overlapping "Ray White Cipete".
+        val layout = buildCoverTitleLayout(pdfTitle)
+        val textStartX = 120f
+        val maxLineWidth = result.width - 240f
+
+        val line1Paint = Paint(textPaint).apply {
+            val width = measureText(layout.line1)
+            if (width > maxLineWidth && width > 0f) {
+                textSize *= (maxLineWidth / width)
             }
         }
 
-        // 4. Draw title text directly on the clean template
-        if (line2.isBlank()) {
-            canvas.drawText(line1, 120f, 1450f, textPaint)
-        } else {
-            canvas.drawText(line1, 120f, 1370f, textPaint)
-            canvas.drawText(line2, 120f, 1510f, textPaint)
+        val dateLines = listOf(layout.line2, layout.line3).filter { it.isNotBlank() }
+        val datePaint = Paint(textPaint).apply {
+            val widestDateLine = dateLines.maxOfOrNull { measureText(it) } ?: 0f
+            if (widestDateLine > maxLineWidth && widestDateLine > 0f) {
+                textSize *= (maxLineWidth / widestDateLine)
+            }
         }
 
-        canvas.drawText("Ray White Cipete", 120f, 1650f, subPaint)
+        canvas.drawText(layout.line1, textStartX, layout.line1Y, line1Paint)
+        layout.line2Y?.let { y ->
+            canvas.drawText(layout.line2, textStartX, y, datePaint)
+        }
+        layout.line3Y?.let { y ->
+            canvas.drawText(layout.line3, textStartX, y, datePaint)
+        }
+
+        canvas.drawText("Ray White Cipete", textStartX, layout.subtitleY, subPaint)
 
         template.recycle()
         return result

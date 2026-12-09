@@ -14,8 +14,8 @@ android {
     applicationId = "com.aistudio.jadwalfoto.qywrkx"
     minSdk = 24
     targetSdk = 36
-    versionCode = 8917
-    versionName = "8.9.17"
+    versionCode = 8918
+    versionName = "8.9.18"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
