@@ -192,18 +192,25 @@ fun InstagramPostFeedContent(
     val captionText = editedCaption
     var lastSavedCaptionSnapshot by remember(cleanId) { mutableStateOf(defaultCaptionText) }
     var changeLogs by remember(cleanId) {
-        mutableStateOf(com.example.util.ListingChangeLogStore.getLogs(context, cleanId))
+        mutableStateOf<List<com.example.util.ListingChangeLogEntry>>(emptyList())
     }
 
-    // Track website listing description changes automatically
+    // Track website listing description changes on IO dispatcher to keep UI thread smooth
     LaunchedEffect(cleanId, scrapedTitle, rawDesc) {
-        if (cleanId.isNotBlank() && (scrapedTitle.isNotBlank() || rawDesc.isNotBlank())) {
-            changeLogs = com.example.util.ListingChangeLogStore.recordWebsiteSnapshotIfChanged(
-                context = context,
-                listingId = cleanId,
-                scrapedTitle = scrapedTitle,
-                rawDesc = rawDesc
-            )
+        if (cleanId.isNotBlank()) {
+            val updated = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                if (scrapedTitle.isNotBlank() || rawDesc.isNotBlank()) {
+                    com.example.util.ListingChangeLogStore.recordWebsiteSnapshotIfChanged(
+                        context = context,
+                        listingId = cleanId,
+                        scrapedTitle = scrapedTitle,
+                        rawDesc = rawDesc
+                    )
+                } else {
+                    com.example.util.ListingChangeLogStore.getLogs(context, cleanId)
+                }
+            }
+            changeLogs = updated
         }
     }
 
@@ -839,26 +846,24 @@ fun InstagramPostFeedContent(
                                     }
                                 }
 
-                                OutlinedTextField(
-                                    value = realDescriptionText,
-                                    onValueChange = {},
-                                    readOnly = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                        color = Color(0xFFC9D1D9),
-                                        fontSize = 12.sp,
-                                        lineHeight = 17.sp
-                                    ),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedContainerColor = Color(0xFF0D1117),
-                                        unfocusedContainerColor = Color(0xFF0D1117),
-                                        focusedBorderColor = Color(0xFF58A6FF).copy(alpha = 0.7f),
-                                        unfocusedBorderColor = Color(0xFF30363D),
-                                        focusedTextColor = Color(0xFFC9D1D9),
-                                        unfocusedTextColor = Color(0xFFC9D1D9)
-                                    )
-                                )
+                                androidx.compose.foundation.text.selection.SelectionContainer {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(Color(0xFF0D1117), RoundedCornerShape(12.dp))
+                                            .border(1.dp, Color(0xFF30363D), RoundedCornerShape(12.dp))
+                                            .padding(12.dp)
+                                    ) {
+                                        Text(
+                                            text = realDescriptionText,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                color = Color(0xFFC9D1D9),
+                                                fontSize = 12.sp,
+                                                lineHeight = 17.sp
+                                            )
+                                        )
+                                    }
+                                }
                             }
 
                             // ── Professional Dashboard: Monitoring Data Listing ───────────────────
@@ -2079,6 +2084,22 @@ private fun formatBulletPoint(line: String): String {
         return "• Menghadap ke Arah : ${direction.ifBlank { "Barat" }}"
     }
     
+    // 3b. Combined KT + KM on the same line (e.g. "KT 3+2 KM 3+1", "KT: 3+2 / KM: 3+1", "KM 3+1 KT 3+2")
+    val combinedKtKmRegex = Regex("(?i)\\b(?:kamar\\s*tidur|kt)\\s*[:=\\-]?\\s*(\\d+(?:\\s*\\+\\s*\\d+)?)\\b.*?\\b(?:kamar\\s*mandi|km)\\s*[:=\\-]?\\s*(\\d+(?:\\s*\\+\\s*\\d+)?)\\b")
+    val combinedKmKtRegex = Regex("(?i)\\b(?:kamar\\s*mandi|km)\\s*[:=\\-]?\\s*(\\d+(?:\\s*\\+\\s*\\d+)?)\\b.*?\\b(?:kamar\\s*tidur|kt)\\s*[:=\\-]?\\s*(\\d+(?:\\s*\\+\\s*\\d+)?)\\b")
+    val combinedKtKmMatch = combinedKtKmRegex.find(cleanedLine)
+    if (combinedKtKmMatch != null) {
+        val ktVal = combinedKtKmMatch.groupValues[1].replace("\\s+".toRegex(), "")
+        val kmVal = combinedKtKmMatch.groupValues[2].replace("\\s+".toRegex(), "")
+        return "• Kamar Tidur : $ktVal\n• Kamar Mandi : $kmVal"
+    }
+    val combinedKmKtMatch = combinedKmKtRegex.find(cleanedLine)
+    if (combinedKmKtMatch != null) {
+        val kmVal = combinedKmKtMatch.groupValues[1].replace("\\s+".toRegex(), "")
+        val ktVal = combinedKmKtMatch.groupValues[2].replace("\\s+".toRegex(), "")
+        return "• Kamar Tidur : $ktVal\n• Kamar Mandi : $kmVal"
+    }
+
     // 4. Kamar Tidur (KT)
     if (lower.startsWith("kamar tidur") || lower.startsWith("kt")) {
         var value = cleanedLine.substringAfter(":").trim()

@@ -145,4 +145,53 @@ class InstagramCaptionIlhamTest {
         )
         assertEquals("BRAWIJAYA", coverHeadline)
     }
+
+    @Test
+    fun `listing 13204 splits combined KT 3+2 KM 3+1 and does not duplicate from top specs`() {
+        val rawDesc = """
+            Dengan Spek Sebagai Berikut :
+            Listing ID: 13204
+            Luas Tanah : 237 m2
+            Luas Bangunan : 350 m2
+            Menghadap ke Arah : Utara
+            Kamar Tidur : 3
+            Kamar Mandi : 3
+            Kamar Tidur Pembantu : 2
+            Kamar Mandi Pembantu : 1
+            Garasi : 1
+            Carport : 2
+            Sertifikat : SHM
+            Harga Jual : Rp 7,200,000,000
+            Deskripsi Lengkap:
+            FOR SALE
+            RUMAH CANTIK TOWNHOUSE CILANDAK
+            DEKAT MRT CIPETE
+            2,5 Lantai
+            KT 3+2 KM 3+1
+            Garasi 1 Mobil
+            Carport 2 Mobil
+            Taman Depan Belakang
+            Akses Jalan Lebar
+            Hadap Utara
+            SHM IMB
+            Harga 7,2 M Nego
+        """.trimIndent()
+
+        val caption = buildInstagramCaption(
+            rawDesc = rawDesc,
+            idListing = "13204",
+            rawPrice = "Rp 7,200,000,000",
+            namaMe = "Ilham",
+            judulTask = "Rumah Cantik Townhouse Cilandak",
+            scrapedTitle = "Rumah Cantik Townhouse Cilandak"
+        )
+
+        assertTrue("Expected Kamar Tidur : 3+2 in:\n$caption", caption.contains("• Kamar Tidur : 3+2"))
+        assertTrue("Expected Kamar Mandi : 3+1 in:\n$caption", caption.contains("• Kamar Mandi : 3+1"))
+        assertEquals(1, Regex("• Kamar Tidur :").findAll(caption).count())
+        assertEquals(1, Regex("• Kamar Mandi :").findAll(caption).count())
+        assertTrue("Expected Luas Tanah : 237 m2 in:\n$caption", caption.contains("• Luas Tanah : 237 m2"))
+        assertTrue("Expected Luas Bangunan : 350 m2 in:\n$caption", caption.contains("• Luas Bangunan : 350 m2"))
+        assertTrue("Expected Harga Rp 7,2 M Nego in:\n$caption", caption.contains("Rp 7,2 M Nego"))
+    }
 }
