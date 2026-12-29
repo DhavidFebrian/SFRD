@@ -95,7 +95,12 @@ class ScheduleRepository(
 
     // Sync from Google Sheets API with robust filtering and backward compatibility across all months
     suspend fun syncFromGoogleSheets(fullSync: Boolean = true): Result<Unit> = syncMutex.withLock {
-        val allMonths = listOf("Juni 2026", "Juli 2026", "Agustus 2026", "September 2026", "Oktober 2026", "November 2026", "Desember 2026", "Foto Ulang")
+        val allMonths = listOf(
+            "Juni 2026", "Juli 2026", "Agustus 2026", "September 2026", "Oktober 2026", "November 2026", "Desember 2026",
+            "Januari 2027", "Februari 2027", "Maret 2027", "April 2027", "Mei 2027", "Juni 2027",
+            "Juli 2027", "Agustus 2027", "September 2027", "Oktober 2027", "November 2027", "Desember 2027",
+            "Foto Ulang"
+        )
         val monthsToSync = if (fullSync) {
             allMonths
         } else {
@@ -700,7 +705,7 @@ fun normalizeDate(dateStr: String): String {
         try {
             val d = String.format(java.util.Locale.US, "%02d", dayMonthWrittenMatch.groupValues[1].toInt())
             val monthStr = dayMonthWrittenMatch.groupValues[2].lowercase()
-            val y = 2026
+            val y = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
             val m = when {
                 monthStr.startsWith("jan") -> "01"
                 monthStr.startsWith("feb") -> "02"
@@ -728,7 +733,7 @@ fun normalizeDate(dateStr: String): String {
         try {
             val d = String.format(java.util.Locale.US, "%02d", dayMonthSlashMatch.groupValues[1].toInt())
             val m = String.format(java.util.Locale.US, "%02d", dayMonthSlashMatch.groupValues[2].toInt())
-            val y = 2026
+            val y = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
             return "$y-$m-$d"
         } catch (e: Exception) {}
     }

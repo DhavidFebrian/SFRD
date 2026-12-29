@@ -44,12 +44,8 @@ data class AgentContact(
 internal fun buildPublishMonths(now: Calendar = Calendar.getInstance()): List<String> {
     val firstYear = 2026
     val firstMonth = Calendar.JUNE
-    val lastYear = now.get(Calendar.YEAR).coerceAtLeast(firstYear)
-    val lastMonth = if (lastYear == firstYear) {
-        now.get(Calendar.MONTH).coerceAtLeast(firstMonth)
-    } else {
-        Calendar.DECEMBER
-    }
+    val lastYear = now.get(Calendar.YEAR).coerceAtLeast(2027)
+    val lastMonth = Calendar.DECEMBER
     val monthNames = listOf(
         "Januari", "Februari", "Maret", "April", "Mei", "Juni",
         "Juli", "Agustus", "September", "Oktober", "November", "Desember"
@@ -1528,8 +1524,8 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun getMeetingDatesForMonth(monthIndex: Int): List<Pair<String, String>> {
-        val currentYear = 2026
+    fun getMeetingDatesForMonth(monthIndex: Int, year: Int = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)): List<Pair<String, String>> {
+        val currentYear = year
         val list = mutableListOf<Pair<String, String>>()
         val cal = java.util.Calendar.getInstance(java.util.Locale("id", "ID"))
         cal.set(java.util.Calendar.YEAR, currentYear)
@@ -1593,7 +1589,7 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
 
     fun selectRelevantMeetingDateAutomatically() {
         val todayCal = java.util.Calendar.getInstance()
-        val currentYear = 2026
+        val currentYear = todayCal.get(java.util.Calendar.YEAR)
         val monthIndex = todayCal.get(java.util.Calendar.MONTH) // 0-based
         val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
         val todayStr = sdf.format(todayCal.time)

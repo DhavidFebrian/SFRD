@@ -1065,8 +1065,10 @@ function getYearlyWeeklyMeetingListings(e) {
   var weeklyMeetingSpreadsheetId = "1ydmss-ADSeJpw7KJyQzT44RUNaqu5wJ0UJrIxn_8EmY";
   var ss = SpreadsheetApp.openById(weeklyMeetingSpreadsheetId);
   var months = [
-    "Januari 2026", "Februari 2026", "Maret 2026", "April 2026", "Mei 2026", "Juni 2026", 
-    "Juli 2026", "Agustus 2026", "September 2026", "Oktober 2026", "November 2026", "Desember 2026"
+    "Januari 2026", "Februari 2026", "Maret 2026", "April 2026", "Mei 2026", "Juni 2026",
+    "Juli 2026", "Agustus 2026", "September 2026", "Oktober 2026", "November 2026", "Desember 2026",
+    "Januari 2027", "Februari 2027", "Maret 2027", "April 2027", "Mei 2027", "Juni 2027",
+    "Juli 2027", "Agustus 2027", "September 2027", "Oktober 2027", "November 2027", "Desember 2027"
   ];
   
   var allListings = [];
@@ -1633,20 +1635,29 @@ function updateAbsensiMeeting(data) {
 function getYearlyIgPostingHistory(e) {
   var weeklyMeetingSpreadsheetId = "1ydmss-ADSeJpw7KJyQzT44RUNaqu5wJ0UJrIxn_8EmY";
   var ss = SpreadsheetApp.openById(weeklyMeetingSpreadsheetId);
-  var months = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+  var baseMonths = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+  var months = [];
+  for (var y = 2026; y <= 2027; y++) {
+    for (var bm = 0; bm < baseMonths.length; bm++) {
+      months.push({ name: baseMonths[bm], year: y, query: baseMonths[bm] + " " + y, monthNum: bm + 1 });
+    }
+  }
   
   var historyMap = {};
+  var visitedSheets = {};
   
   for (var m = 0; m < months.length; m++) {
-    var sheetName = "Recap Meeting " + months[m];
-    var sheet = findSheetByFlexibleName(ss, sheetName);
+    var mInfo = months[m];
+    var sheet = findSheetByFlexibleName(ss, mInfo.query);
     if (!sheet) continue;
-    
     var sName = sheet.getName();
-    var yearMatch = sName.match(/\b(\d{4})\b/);
-    var sheetYear = yearMatch ? parseInt(yearMatch[1], 10) : 2026;
+    if (visitedSheets[sName]) continue;
+    visitedSheets[sName] = true;
     
-    var monthNum = m + 1;
+    var yearMatch = sName.match(/\b(\d{4})\b/);
+    var sheetYear = yearMatch ? parseInt(yearMatch[1], 10) : mInfo.year;
+    
+    var monthNum = mInfo.monthNum;
     
     // === BATCH READ: baca seluruh sheet sekaligus (1 API call per sheet) ===
     var lastCol = sheet.getLastColumn();

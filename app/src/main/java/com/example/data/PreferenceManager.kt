@@ -88,9 +88,10 @@ class PreferenceManager(context: Context) {
                 val monthFormat = java.text.SimpleDateFormat("MMMM", java.util.Locale("id", "ID"))
                 val mName = monthFormat.format(cal.time)
                 val capitalized = mName.replaceFirstChar { if (it.isLowerCase()) it.titlecase(java.util.Locale.getDefault()) else it.toString() }
-                "$capitalized 2026"
+                val year = cal.get(java.util.Calendar.YEAR)
+                "$capitalized $year"
             } catch (e: Exception) {
-                "September 2026"
+                "Januari 2027"
             }
         }
 
